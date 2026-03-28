@@ -4,32 +4,36 @@ import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import { extract } from 'tar';
-import { uploadFile, listObjects, getObject } from '../../shared/s3.mjs';
+import { uploadFile, listObjects } from '../../shared/s3.js';
+
+interface BundleInfo {
+  id: string;
+  files: number;
+  totalSize: number;
+  lastModified?: Date;
+}
 
 const app = new Hono();
 
-/** POST /v1/bundles — Upload a Remotion bundle (.tar.gz). */
 app.post('/', async (c) => {
   const contentType = c.req.header('content-type') || '';
 
-  let bundleId;
-  let tarBuffer;
+  let bundleId: string;
+  let tarBuffer: Buffer;
 
   if (contentType.includes('multipart/form-data')) {
     const formData = await c.req.formData();
-    bundleId = formData.get('bundleId') || nanoid(12);
-    const file = formData.get('bundle');
+    bundleId = (formData.get('bundleId') as string) || nanoid(12);
+    const file = formData.get('bundle') as File | null;
     if (!file) {
       return c.json({ error: 'bundle file is required' }, 400);
     }
     tarBuffer = Buffer.from(await file.arrayBuffer());
   } else {
-    // Accept raw tar.gz body with bundleId in query/header
     bundleId = c.req.query('bundleId') || c.req.header('x-bundle-id') || nanoid(12);
     tarBuffer = Buffer.from(await c.req.arrayBuffer());
   }
 
-  // Extract to a temp directory
   const tmpDir = path.join(os.tmpdir(), `bundle-upload-${bundleId}`);
   await fs.mkdir(tmpDir, { recursive: true });
 
@@ -40,7 +44,6 @@ app.post('/', async (c) => {
   await fs.mkdir(extractDir, { recursive: true });
   await extract({ file: tarPath, cwd: extractDir });
 
-  // Upload all extracted files to S3
   const files = await walkDir(extractDir);
   await Promise.all(files.map(async (filePath) => {
     const relativePath = path.relative(extractDir, filePath);
@@ -50,7 +53,6 @@ app.post('/', async (c) => {
     await uploadFile(key, content, mime);
   }));
 
-  // Cleanup temp directory
   await fs.rm(tmpDir, { recursive: true, force: true });
 
   return c.json({
@@ -60,14 +62,12 @@ app.post('/', async (c) => {
   });
 });
 
-/** GET /v1/bundles — List available bundles. */
 app.get('/', async (c) => {
   const objects = await listObjects('bundles/');
 
-  // Group by bundle ID (first path segment after bundles/)
-  const bundleMap = new Map();
+  const bundleMap = new Map<string, BundleInfo>();
   for (const obj of objects) {
-    const parts = obj.Key.split('/');
+    const parts = obj.Key!.split('/');
     if (parts.length < 3) continue;
     const id = parts[1];
     if (!bundleMap.has(id)) {
@@ -78,10 +78,10 @@ app.get('/', async (c) => {
         lastModified: obj.LastModified,
       });
     }
-    const bundle = bundleMap.get(id);
+    const bundle = bundleMap.get(id)!;
     bundle.files++;
     bundle.totalSize += obj.Size || 0;
-    if (obj.LastModified > bundle.lastModified) {
+    if (obj.LastModified && obj.LastModified > (bundle.lastModified || new Date(0))) {
       bundle.lastModified = obj.LastModified;
     }
   }
@@ -91,10 +91,9 @@ app.get('/', async (c) => {
   });
 });
 
-/** Recursively list all files in a directory. */
-async function walkDir(dir) {
+async function walkDir(dir: string): Promise<string[]> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
-  const files = [];
+  const files: string[] = [];
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
@@ -106,10 +105,9 @@ async function walkDir(dir) {
   return files;
 }
 
-/** Simple MIME type detection. */
-function getMimeType(filePath) {
+function getMimeType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
-  const types = {
+  const types: Record<string, string> = {
     '.html': 'text/html',
     '.js': 'application/javascript',
     '.mjs': 'application/javascript',

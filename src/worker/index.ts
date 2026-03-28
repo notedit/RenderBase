@@ -1,18 +1,17 @@
-import { initSentry, Sentry } from '../shared/sentry.mjs';
+import { initSentry, Sentry } from '../shared/sentry.js';
 initSentry('renderbase-worker');
 
 import http from 'node:http';
 import os from 'node:os';
-import { Worker as BullWorker } from 'bullmq';
-import { createRedis, getRedis, getPublisher } from '../shared/redis.mjs';
-import { config } from '../shared/config.mjs';
-import { ensureBrowser, closeBrowser } from './browser.mjs';
-import { render } from './render.mjs';
+import { Worker as BullWorker, type Job } from 'bullmq';
+import { createRedis, getRedis, getPublisher } from '../shared/redis.js';
+import { config } from '../shared/config.js';
+import { ensureBrowser, closeBrowser } from './browser.js';
+import { render, type RenderTask } from './render.js';
 
-// ─── BullMQ Worker ───
 const bullWorker = new BullWorker(
   config.queueName,
-  async (job) => {
+  async (job: Job<RenderTask>) => {
     return Sentry.startSpan(
       { name: 'render-job', op: 'render', attributes: { renderId: job.data.renderId, bundleId: job.data.bundleId } },
       async () => {
@@ -22,14 +21,12 @@ const bullWorker = new BullWorker(
         const redis = getRedis();
         const publisher = getPublisher();
 
-        // Update final status
         await redis.hset(`render:${job.data.renderId}`, {
           status: 'completed',
           result: JSON.stringify(result),
           updatedAt: Date.now().toString(),
         });
 
-        // Notify WebSocket subscribers
         publisher.publish(
           `render:${job.data.renderId}:progress`,
           JSON.stringify({
@@ -39,7 +36,6 @@ const bullWorker = new BullWorker(
           })
         );
 
-        // Webhook callback
         if (job.data.callbackUrl) {
           try {
             await fetch(job.data.callbackUrl, {
@@ -53,7 +49,7 @@ const bullWorker = new BullWorker(
               }),
             });
           } catch (err) {
-            console.error(`[RenderBase] Webhook failed:`, err.message);
+            console.error(`[RenderBase] Webhook failed:`, (err as Error).message);
           }
         }
 
@@ -91,7 +87,6 @@ bullWorker.on('failed', async (job, err) => {
       JSON.stringify({ type: 'failed', error: err.message })
     );
 
-    // Webhook callback on failure
     if (job.data.callbackUrl) {
       try {
         await fetch(job.data.callbackUrl, {
@@ -104,13 +99,12 @@ bullWorker.on('failed', async (job, err) => {
           }),
         });
       } catch (cbErr) {
-        console.error(`[RenderBase] Webhook failed:`, cbErr.message);
+        console.error(`[RenderBase] Webhook failed:`, (cbErr as Error).message);
       }
     }
   }
 });
 
-// ─── Health Check HTTP Server ───
 const server = http.createServer(async (req, res) => {
   if (req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -126,13 +120,11 @@ const server = http.createServer(async (req, res) => {
   res.end();
 });
 
-// ─── Startup ───
 await ensureBrowser();
 server.listen(config.workerPort, () => {
   console.log(`[RenderBase] Worker ready on :${config.workerPort}`);
 });
 
-// ─── Graceful Shutdown ───
 async function shutdown() {
   console.log('[RenderBase] Worker shutting down...');
   await bullWorker.close();

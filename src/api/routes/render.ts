@@ -1,14 +1,38 @@
 import { Hono } from 'hono';
 import { nanoid } from 'nanoid';
-import { getRenderQueue } from '../../shared/queue.mjs';
-import { getRedis } from '../../shared/redis.mjs';
-import { PRESETS } from '../presets.mjs';
+import { getRenderQueue } from '../../shared/queue.js';
+import { getRedis } from '../../shared/redis.js';
+import { PRESETS } from '../presets.js';
+
+export interface RenderOptions {
+  preset?: string;
+  codec?: string;
+  audioCodec?: string;
+  imageFormat?: string;
+  jpegQuality?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  x264Preset?: string;
+  videoBitrate?: string | null;
+  audioBitrate?: string | null;
+  scale?: number;
+  concurrency?: number;
+  timeoutMs?: number;
+}
+
+export interface RenderRequest {
+  bundleId?: string;
+  compositionId: string;
+  inputProps?: Record<string, unknown>;
+  options?: RenderOptions;
+  callbackUrl?: string;
+}
 
 const app = new Hono();
 
-/** POST /v1/render — Submit a render job. */
 app.post('/', async (c) => {
-  const body = await c.req.json();
+  const body: RenderRequest = await c.req.json();
   const { bundleId, compositionId, inputProps, options = {}, callbackUrl } = body;
 
   if (!compositionId) {
@@ -17,9 +41,8 @@ app.post('/', async (c) => {
 
   const renderId = nanoid(21);
 
-  // Merge preset defaults with explicit options
-  const preset = PRESETS[options.preset] || PRESETS.standard;
-  const mergedOptions = { ...preset, ...options };
+  const preset = PRESETS[options.preset || ''] || PRESETS.standard;
+  const mergedOptions: Record<string, unknown> = { ...preset, ...options };
   delete mergedOptions.preset;
 
   const jobData = {
@@ -31,7 +54,6 @@ app.post('/', async (c) => {
     callbackUrl,
   };
 
-  // Store initial state in Redis
   const redis = getRedis();
   await redis.hset(`render:${renderId}`, {
     status: 'queued',
@@ -40,7 +62,6 @@ app.post('/', async (c) => {
     updatedAt: Date.now().toString(),
   });
 
-  // Add to BullMQ queue
   const queue = getRenderQueue();
   await queue.add('render', jobData, {
     jobId: renderId,
@@ -49,7 +70,6 @@ app.post('/', async (c) => {
   return c.json({ renderId, status: 'queued' }, 202);
 });
 
-/** GET /v1/render/:renderId — Query render status. */
 app.get('/:renderId', async (c) => {
   const { renderId } = c.req.param();
   const redis = getRedis();
@@ -59,7 +79,7 @@ app.get('/:renderId', async (c) => {
     return c.json({ error: 'Render not found' }, 404);
   }
 
-  const response = {
+  const response: Record<string, unknown> = {
     renderId,
     status: data.status,
   };

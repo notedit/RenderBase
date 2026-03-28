@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { config } from '../src/shared/config.mjs';
+import { config } from '../src/shared/config.js';
 
 describe('Config', () => {
   it('has default Redis URL', () => {

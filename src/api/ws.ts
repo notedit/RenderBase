@@ -1,15 +1,12 @@
-import { WebSocketServer } from 'ws';
-import { createRedis } from '../shared/redis.mjs';
+import { WebSocketServer, type WebSocket } from 'ws';
+import type { Server } from 'node:http';
+import { createRedis } from '../shared/redis.js';
 
-/**
- * Attach WebSocket upgrade handling to an HTTP server.
- * Clients connect to /v1/ws/:renderId to receive real-time progress.
- */
-export function attachWebSocket(server) {
+export function attachWebSocket(server: Server): WebSocketServer {
   const wss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url, `http://${req.headers.host}`);
+    const url = new URL(req.url!, `http://${req.headers.host}`);
     const match = url.pathname.match(/^\/v1\/ws\/([a-zA-Z0-9_-]+)$/);
 
     if (!match) {
@@ -26,11 +23,11 @@ export function attachWebSocket(server) {
   return wss;
 }
 
-async function handleConnection(ws, renderId) {
+async function handleConnection(ws: WebSocket, renderId: string): Promise<void> {
   const sub = createRedis();
   const channel = `render:${renderId}:progress`;
 
-  const onMessage = (_ch, message) => {
+  const onMessage = (_ch: string, message: string) => {
     if (ws.readyState === ws.OPEN) {
       ws.send(message);
     }

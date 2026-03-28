@@ -1,23 +1,42 @@
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { renderMedia, selectComposition } from '@remotion/renderer';
-import { Sentry } from '../shared/sentry.mjs';
-import { ensureBrowser } from './browser.mjs';
-import { getBundlePath } from './cache.mjs';
-import { uploadFile } from '../shared/s3.mjs';
-import { getPublisher, getRedis } from '../shared/redis.mjs';
-import { config } from '../shared/config.mjs';
+import {
+  renderMedia, selectComposition,
+  type Codec, type AudioCodec, type X264Preset, type VideoImageFormat,
+} from '@remotion/renderer';
+import { Sentry } from '../shared/sentry.js';
+import { ensureBrowser } from './browser.js';
+import { getBundlePath } from './cache.js';
+import { uploadFile } from '../shared/s3.js';
+import { getPublisher, getRedis } from '../shared/redis.js';
+import { config } from '../shared/config.js';
 
-/**
- * Execute a render task:
- * 1. Download/cache bundle
- * 2. Select composition
- * 3. renderMedia() with progress reporting
- * 4. Upload output to Tigris
- * 5. Return metadata
- */
-export async function render(task) {
+export interface RenderTask {
+  renderId: string;
+  bundleId: string;
+  compositionId: string;
+  inputProps: Record<string, unknown>;
+  options: Record<string, unknown>;
+  callbackUrl?: string;
+}
+
+export interface RenderMetadata {
+  renderId: string;
+  bundleId: string;
+  compositionId: string;
+  durationMs: number;
+  frames: number;
+  fps: number;
+  width: number;
+  height: number;
+  codec: string;
+  fileSize: number;
+  slowestFrames?: Array<{ frame: number; time: number }>;
+  completedAt: string;
+}
+
+export async function render(task: RenderTask): Promise<RenderMetadata> {
   const {
     renderId, bundleId, compositionId,
     inputProps, options = {},
@@ -29,7 +48,6 @@ export async function render(task) {
   );
   const chromeBrowser = await ensureBrowser();
 
-  // Select composition
   const composition = await Sentry.startSpan(
     { name: 'select-composition', op: 'render.composition', attributes: { compositionId } },
     () => selectComposition({
@@ -41,33 +59,29 @@ export async function render(task) {
     }),
   );
 
-  // Allow overrides
-  if (options.width) composition.width = options.width;
-  if (options.height) composition.height = options.height;
-  if (options.fps) composition.fps = options.fps;
+  if (options.width) composition.width = options.width as number;
+  if (options.height) composition.height = options.height as number;
+  if (options.fps) composition.fps = options.fps as number;
 
-  // Prepare output path
   const tmpDir = path.join(config.renderTmpPath, renderId);
   await fs.mkdir(tmpDir, { recursive: true });
 
-  const codec = options.codec || 'h264';
+  const codec = (options.codec as string) || 'h264';
   const ext = codec === 'vp8' || codec === 'vp9' ? 'webm' : 'mp4';
   const outputPath = path.join(tmpDir, `output.${ext}`);
 
-  const concurrency = options.concurrency
+  const concurrency = (options.concurrency as number | undefined)
     ?? Math.max(1, Math.floor(os.cpus().length * 0.75));
 
   const startTime = Date.now();
   const redis = getRedis();
   const publisher = getPublisher();
 
-  // Update status to rendering
   await redis.hset(`render:${renderId}`, {
     status: 'rendering',
     updatedAt: Date.now().toString(),
   });
 
-  // Render
   const result = await Sentry.startSpan(
     {
       name: 'remotion-render',
@@ -87,15 +101,15 @@ export async function render(task) {
       puppeteerInstance: chromeBrowser,
 
       concurrency,
-      codec,
-      audioCodec: options.audioCodec ?? 'mp3',
-      imageFormat: options.imageFormat ?? 'jpeg',
-      jpegQuality: options.jpegQuality ?? 80,
-      timeoutInMilliseconds: options.timeoutMs ?? 180_000,
-      x264Preset: options.x264Preset ?? 'fast',
-      videoBitrate: options.videoBitrate ?? null,
-      audioBitrate: options.audioBitrate ?? null,
-      scale: options.scale ?? 1,
+      codec: codec as Codec,
+      audioCodec: ((options.audioCodec as string | undefined) ?? 'mp3') as AudioCodec,
+      imageFormat: ((options.imageFormat as string | undefined) ?? 'jpeg') as VideoImageFormat,
+      jpegQuality: (options.jpegQuality as number | undefined) ?? 80,
+      timeoutInMilliseconds: (options.timeoutMs as number | undefined) ?? 180_000,
+      x264Preset: ((options.x264Preset as string | undefined) ?? 'fast') as X264Preset,
+      videoBitrate: (options.videoBitrate as `${number}k` | `${number}M` | undefined) ?? null,
+      audioBitrate: (options.audioBitrate as `${number}k` | `${number}M` | undefined) ?? null,
+      scale: (options.scale as number | undefined) ?? 1,
 
       chromiumOptions: {
         enableMultiProcessOnLinux: true,
@@ -113,14 +127,12 @@ export async function render(task) {
           stitchStage: p.stitchStage,
         };
 
-        // Update Redis hash
         redis.hset(`render:${renderId}`, {
           status: 'rendering',
           progress: JSON.stringify(progress),
           updatedAt: Date.now().toString(),
         });
 
-        // Publish for WebSocket subscribers
         publisher.publish(
           `render:${renderId}:progress`,
           JSON.stringify({ type: 'progress', ...progress })
@@ -129,7 +141,6 @@ export async function render(task) {
     }),
   );
 
-  // Upload output to Tigris
   const fileBuffer = await fs.readFile(outputPath);
   await Sentry.startSpan(
     { name: 'upload-output', op: 'render.upload', attributes: { renderId, fileSize: fileBuffer.length } },
@@ -140,8 +151,7 @@ export async function render(task) {
     ),
   );
 
-  // Build metadata
-  const metadata = {
+  const metadata: RenderMetadata = {
     renderId,
     bundleId,
     compositionId,
@@ -156,14 +166,12 @@ export async function render(task) {
     completedAt: new Date().toISOString(),
   };
 
-  // Upload metadata
   await uploadFile(
     `renders/${renderId}/metadata.json`,
     JSON.stringify(metadata),
     'application/json'
   );
 
-  // Cleanup temp files
   await fs.rm(tmpDir, { recursive: true, force: true });
 
   return metadata;

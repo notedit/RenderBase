@@ -1,11 +1,10 @@
 import { Queue } from 'bullmq';
-import { createRedis } from './redis.mjs';
-import { config } from './config.mjs';
+import { createRedis } from './redis.js';
+import { config } from './config.js';
 
-let _queue;
+let _queue: Queue | null = null;
 
-/** Get or create the shared BullMQ render queue. */
-export function getRenderQueue() {
+export function getRenderQueue(): Queue {
   if (!_queue) {
     _queue = new Queue(config.queueName, {
       connection: createRedis(),

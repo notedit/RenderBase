@@ -3,19 +3,18 @@ import assert from 'node:assert/strict';
 
 // ─── Mock external dependencies before importing app ───
 
-// Mock ioredis
-const redisData = new Map();
+const redisData = new Map<string, Record<string, string>>();
 const mockRedisInstance = {
-  hset: mock.fn(async (key, obj) => {
+  hset: mock.fn(async (key: string, obj: Record<string, string>) => {
     const existing = redisData.get(key) || {};
     Object.assign(existing, obj);
     redisData.set(key, existing);
   }),
-  hget: mock.fn(async (key, field) => {
+  hget: mock.fn(async (key: string, field: string) => {
     const data = redisData.get(key);
     return data ? data[field] : null;
   }),
-  hgetall: mock.fn(async (key) => {
+  hgetall: mock.fn(async (key: string) => {
     return redisData.get(key) || {};
   }),
   subscribe: mock.fn(),
@@ -24,18 +23,19 @@ const mockRedisInstance = {
   disconnect: mock.fn(),
 };
 mock.module('ioredis', {
-  defaultExport: class MockRedis {
-    constructor() { return mockRedisInstance; }
+  namedExports: {
+    Redis: class MockRedis {
+      constructor() { return mockRedisInstance as any; }
+    },
   },
 });
 
-// Mock BullMQ
-const addedJobs = [];
+const addedJobs: Array<{ name: string; data: any; opts: any }> = [];
 mock.module('bullmq', {
   namedExports: {
     Queue: class MockQueue {
       constructor() {}
-      add(name, data, opts) {
+      add(name: string, data: any, opts: any) {
         addedJobs.push({ name, data, opts });
         return Promise.resolve({ id: opts?.jobId || 'mock-job-id' });
       }
@@ -48,7 +48,6 @@ mock.module('bullmq', {
   },
 });
 
-// Mock @aws-sdk/client-s3
 mock.module('@aws-sdk/client-s3', {
   namedExports: {
     S3Client: class MockS3Client {
@@ -60,26 +59,23 @@ mock.module('@aws-sdk/client-s3', {
   },
 });
 
-// Mock @aws-sdk/s3-request-presigner
 mock.module('@aws-sdk/s3-request-presigner', {
   namedExports: {
     getSignedUrl: mock.fn(async () => 'https://mock-presigned-url.example.com/video.mp4'),
   },
 });
 
-// Mock @sentry/node
 mock.module('@sentry/node', {
   namedExports: {
     init: mock.fn(),
     captureException: mock.fn(),
-    startSpan: mock.fn((opts, fn) => fn()),
+    startSpan: mock.fn((_opts: any, fn: () => any) => fn()),
     flush: mock.fn(async () => {}),
     httpIntegration: mock.fn(() => ({})),
   },
 });
 
-// Now import the app
-const { default: app } = await import('../src/api/app.mjs');
+const { default: app } = await import('../src/api/app.js');
 
 // ─── Tests ───
 
@@ -137,8 +133,8 @@ describe('POST /v1/render', () => {
     });
     const body = await res.json();
     const stored = redisData.get(`render:${body.renderId}`);
-    assert.equal(stored.status, 'queued');
-    assert.ok(stored.createdAt);
+    assert.equal(stored!.status, 'queued');
+    assert.ok(stored!.createdAt);
   });
 
   it('adds a job to BullMQ queue', async () => {
@@ -179,10 +175,10 @@ describe('POST /v1/render', () => {
       }),
     });
     const jobOpts = addedJobs[0].data.options;
-    assert.equal(jobOpts.x264Preset, 'ultrafast'); // from preview preset
-    assert.equal(jobOpts.jpegQuality, 70);          // explicit override
-    assert.equal(jobOpts.scale, 0.5);               // from preview preset
-    assert.equal(jobOpts.preset, undefined);         // removed after merge
+    assert.equal(jobOpts.x264Preset, 'ultrafast');
+    assert.equal(jobOpts.jpegQuality, 70);
+    assert.equal(jobOpts.scale, 0.5);
+    assert.equal(jobOpts.preset, undefined);
   });
 });
 

@@ -1,10 +1,9 @@
 import { Hono } from 'hono';
-import { getRedis } from '../../shared/redis.mjs';
-import { getPresignedUrl } from '../../shared/s3.mjs';
+import { getRedis } from '../../shared/redis.js';
+import { getPresignedUrl } from '../../shared/s3.js';
 
 const app = new Hono();
 
-/** GET /v1/download/:renderId — Redirect to presigned download URL. */
 app.get('/:renderId', async (c) => {
   const { renderId } = c.req.param();
   const redis = getRedis();

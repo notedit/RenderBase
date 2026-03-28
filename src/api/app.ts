@@ -1,17 +1,15 @@
 import { Hono } from 'hono';
 import { logger } from 'hono/logger';
-import { config } from '../shared/config.mjs';
-import { Sentry } from '../shared/sentry.mjs';
-import renderRoutes from './routes/render.mjs';
-import bundleRoutes from './routes/bundles.mjs';
-import downloadRoutes from './routes/download.mjs';
+import { config } from '../shared/config.js';
+import { Sentry } from '../shared/sentry.js';
+import renderRoutes from './routes/render.js';
+import bundleRoutes from './routes/bundles.js';
+import downloadRoutes from './routes/download.js';
 
 const app = new Hono();
 
-// Middleware
 app.use('*', logger());
 
-// Optional API key authentication
 if (config.apiKey) {
   app.use('/v1/*', async (c, next) => {
     const auth = c.req.header('Authorization');
@@ -22,17 +20,14 @@ if (config.apiKey) {
   });
 }
 
-// Health check
 app.get('/health', (c) => {
   return c.json({ ok: true, service: 'renderbase-api' });
 });
 
-// Routes
 app.route('/v1/render', renderRoutes);
 app.route('/v1/bundles', bundleRoutes);
 app.route('/v1/download', downloadRoutes);
 
-// Global error handler
 app.onError((err, c) => {
   Sentry.captureException(err, {
     extra: {

@@ -1,13 +1,9 @@
 import * as Sentry from '@sentry/node';
-import { config } from './config.mjs';
+import { config } from './config.js';
 
 let _initialized = false;
 
-/**
- * Initialize Sentry for the given service.
- * Call once at process startup, before any other code runs.
- */
-export function initSentry(serviceName) {
+export function initSentry(serviceName: string): void {
   if (_initialized || !config.sentryDsn) return;
 
   Sentry.init({

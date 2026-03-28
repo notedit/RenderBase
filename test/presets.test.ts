@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { PRESETS } from '../src/api/presets.mjs';
+import { PRESETS } from '../src/api/presets.js';
 
 describe('Render Presets', () => {
   it('has preview, standard, and hq presets', () => {

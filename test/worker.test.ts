@@ -6,20 +6,20 @@ import os from 'node:os';
 
 // ─── Mock external dependencies ───
 
-const redisData = new Map();
-const publishedMessages = [];
+const redisData = new Map<string, Record<string, string>>();
+const publishedMessages: Array<{ channel: string; message: string }> = [];
 const mockRedisInstance = {
-  hset: mock.fn(async (key, obj) => {
+  hset: mock.fn(async (key: string, obj: Record<string, string>) => {
     const existing = redisData.get(key) || {};
     Object.assign(existing, obj);
     redisData.set(key, existing);
   }),
-  hget: mock.fn(async (key, field) => {
+  hget: mock.fn(async (key: string, field: string) => {
     const data = redisData.get(key);
     return data ? data[field] : null;
   }),
-  hgetall: mock.fn(async (key) => redisData.get(key) || {}),
-  publish: mock.fn(async (channel, message) => {
+  hgetall: mock.fn(async (key: string) => redisData.get(key) || {}),
+  publish: mock.fn(async (channel: string, message: string) => {
     publishedMessages.push({ channel, message });
   }),
   subscribe: mock.fn(),
@@ -28,8 +28,10 @@ const mockRedisInstance = {
   disconnect: mock.fn(),
 };
 mock.module('ioredis', {
-  defaultExport: class MockRedis {
-    constructor() { return mockRedisInstance; }
+  namedExports: {
+    Redis: class MockRedis {
+      constructor() { return mockRedisInstance as any; }
+    },
   },
 });
 
@@ -40,12 +42,11 @@ mock.module('bullmq', {
   },
 });
 
-// Mock S3 with file tracking
-const uploadedFiles = [];
+const uploadedFiles: string[] = [];
 mock.module('@aws-sdk/client-s3', {
   namedExports: {
     S3Client: class MockS3Client {
-      send(cmd) {
+      send(cmd: any) {
         if (cmd._key) {
           uploadedFiles.push(cmd._key);
         }
@@ -55,7 +56,7 @@ mock.module('@aws-sdk/client-s3', {
         });
       }
     },
-    PutObjectCommand: class { constructor(p) { this._key = p.Key; } },
+    PutObjectCommand: class { _key: string; constructor(p: any) { this._key = p.Key; } },
     GetObjectCommand: class {},
     ListObjectsV2Command: class {},
   },
@@ -67,18 +68,16 @@ mock.module('@aws-sdk/s3-request-presigner', {
   },
 });
 
-// Mock Sentry
 mock.module('@sentry/node', {
   namedExports: {
     init: mock.fn(),
     captureException: mock.fn(),
-    startSpan: mock.fn((opts, fn) => fn()),
+    startSpan: mock.fn((_opts: any, fn: () => any) => fn()),
     flush: mock.fn(async () => {}),
     httpIntegration: mock.fn(() => ({})),
   },
 });
 
-// Mock Remotion renderer
 const mockRenderResult = {
   slowestFrames: [
     { frame: 10, time: 200 },
@@ -90,19 +89,17 @@ mock.module('@remotion/renderer', {
     openBrowser: mock.fn(async () => ({
       close: mock.fn(async () => {}),
     })),
-    selectComposition: mock.fn(async (opts) => ({
+    selectComposition: mock.fn(async (opts: any) => ({
       id: opts.id,
       width: 1920,
       height: 1080,
       fps: 30,
       durationInFrames: 300,
     })),
-    renderMedia: mock.fn(async (opts) => {
-      // Simulate writing an output file
+    renderMedia: mock.fn(async (opts: any) => {
       await fs.mkdir(path.dirname(opts.outputLocation), { recursive: true });
       await fs.writeFile(opts.outputLocation, Buffer.alloc(1024));
 
-      // Simulate progress callbacks
       if (opts.onProgress) {
         opts.onProgress({ renderedFrames: 150, stitchStage: 'encoding' });
         opts.onProgress({ renderedFrames: 300, stitchStage: 'muxing' });
@@ -114,9 +111,9 @@ mock.module('@remotion/renderer', {
 });
 
 // ─── Import modules under test ───
-const { render } = await import('../src/worker/render.mjs');
-const { getBundlePath } = await import('../src/worker/cache.mjs');
-const { ensureBrowser, closeBrowser } = await import('../src/worker/browser.mjs');
+const { render } = await import('../src/worker/render.js');
+const { getBundlePath } = await import('../src/worker/cache.js');
+const { ensureBrowser, closeBrowser } = await import('../src/worker/browser.js');
 
 // ─── Tests ───
 
@@ -134,7 +131,6 @@ describe('Browser Management', () => {
 
   it('closeBrowser cleans up', async () => {
     await closeBrowser();
-    // After closing, next ensureBrowser should create a new one
     const browser = await ensureBrowser();
     assert.ok(browser);
   });
@@ -142,10 +138,6 @@ describe('Browser Management', () => {
 
 describe('Bundle Cache', () => {
   it('getBundlePath downloads bundle on cache miss', async () => {
-    // getBundlePath will try fs.access which will fail (cache miss),
-    // then call downloadDirectory (mocked via S3)
-    // Since our mock S3 returns empty Contents, the dir will be created but empty
-    // The function will still return the path
     const bundlePath = await getBundlePath('test-bundle-cache');
     assert.ok(bundlePath.includes('test-bundle-cache'));
   });
@@ -192,10 +184,9 @@ describe('Render Pipeline', () => {
 
     await render(task);
 
-    // Check that hset was called with rendering status
     const calls = mockRedisInstance.hset.mock.calls;
     const renderingCall = calls.find(
-      c => c.arguments[0] === 'render:render-test-002' && c.arguments[1].status === 'rendering'
+      (c: any) => c.arguments[0] === 'render:render-test-002' && c.arguments[1].status === 'rendering'
     );
     assert.ok(renderingCall, 'should have set status to rendering');
   });
@@ -237,8 +228,6 @@ describe('Render Pipeline', () => {
   });
 
   it('render applies dimension overrides', async () => {
-    const { selectComposition } = await import('@remotion/renderer');
-
     const task = {
       renderId: 'render-test-dims',
       bundleId: 'test-bundle-cache',
@@ -248,7 +237,6 @@ describe('Render Pipeline', () => {
     };
 
     const metadata = await render(task);
-    // The overrides are applied to composition, which is reflected in metadata
     assert.equal(metadata.width, 1280);
     assert.equal(metadata.height, 720);
     assert.equal(metadata.fps, 60);

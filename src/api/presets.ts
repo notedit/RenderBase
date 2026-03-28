@@ -1,4 +1,12 @@
-export const PRESETS = {
+export interface PresetOptions {
+  imageFormat: string;
+  jpegQuality?: number;
+  x264Preset: string;
+  audioCodec: string;
+  scale: number;
+}
+
+export const PRESETS: Record<string, PresetOptions> = {
   preview: {
     imageFormat: 'jpeg',
     jpegQuality: 60,
