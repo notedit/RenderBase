@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { renderMedia, selectComposition } from '@remotion/renderer';
+import { Sentry } from '../shared/sentry.mjs';
 import { ensureBrowser } from './browser.mjs';
 import { getBundlePath } from './cache.mjs';
 import { uploadFile } from '../shared/s3.mjs';
@@ -22,17 +23,23 @@ export async function render(task) {
     inputProps, options = {},
   } = task;
 
-  const bundlePath = await getBundlePath(bundleId);
+  const bundlePath = await Sentry.startSpan(
+    { name: 'bundle-resolve', op: 'render.bundle', attributes: { bundleId } },
+    () => getBundlePath(bundleId),
+  );
   const chromeBrowser = await ensureBrowser();
 
   // Select composition
-  const composition = await selectComposition({
-    serveUrl: bundlePath,
-    id: compositionId,
-    inputProps,
-    puppeteerInstance: chromeBrowser,
-    timeoutInMilliseconds: 15_000,
-  });
+  const composition = await Sentry.startSpan(
+    { name: 'select-composition', op: 'render.composition', attributes: { compositionId } },
+    () => selectComposition({
+      serveUrl: bundlePath,
+      id: compositionId,
+      inputProps,
+      puppeteerInstance: chromeBrowser,
+      timeoutInMilliseconds: 15_000,
+    }),
+  );
 
   // Allow overrides
   if (options.width) composition.width = options.width;
@@ -61,61 +68,76 @@ export async function render(task) {
   });
 
   // Render
-  const result = await renderMedia({
-    serveUrl: bundlePath,
-    composition,
-    outputLocation: outputPath,
-    inputProps,
-    puppeteerInstance: chromeBrowser,
-
-    concurrency,
-    codec,
-    audioCodec: options.audioCodec ?? 'mp3',
-    imageFormat: options.imageFormat ?? 'jpeg',
-    jpegQuality: options.jpegQuality ?? 80,
-    timeoutInMilliseconds: options.timeoutMs ?? 180_000,
-    x264Preset: options.x264Preset ?? 'fast',
-    videoBitrate: options.videoBitrate ?? null,
-    audioBitrate: options.audioBitrate ?? null,
-    scale: options.scale ?? 1,
-
-    chromiumOptions: {
-      enableMultiProcessOnLinux: true,
-      gl: 'swangle',
-      disableWebSecurity: true,
+  const result = await Sentry.startSpan(
+    {
+      name: 'remotion-render',
+      op: 'render.media',
+      attributes: {
+        renderId, codec, concurrency,
+        frames: composition.durationInFrames,
+        width: composition.width,
+        height: composition.height,
+      },
     },
+    () => renderMedia({
+      serveUrl: bundlePath,
+      composition,
+      outputLocation: outputPath,
+      inputProps,
+      puppeteerInstance: chromeBrowser,
 
-    onProgress: (p) => {
-      const progress = {
-        renderedFrames: p.renderedFrames,
-        totalFrames: composition.durationInFrames,
-        percent: Math.round(
-          (p.renderedFrames / composition.durationInFrames) * 100
-        ),
-        stitchStage: p.stitchStage,
-      };
+      concurrency,
+      codec,
+      audioCodec: options.audioCodec ?? 'mp3',
+      imageFormat: options.imageFormat ?? 'jpeg',
+      jpegQuality: options.jpegQuality ?? 80,
+      timeoutInMilliseconds: options.timeoutMs ?? 180_000,
+      x264Preset: options.x264Preset ?? 'fast',
+      videoBitrate: options.videoBitrate ?? null,
+      audioBitrate: options.audioBitrate ?? null,
+      scale: options.scale ?? 1,
 
-      // Update Redis hash
-      redis.hset(`render:${renderId}`, {
-        status: 'rendering',
-        progress: JSON.stringify(progress),
-        updatedAt: Date.now().toString(),
-      });
+      chromiumOptions: {
+        enableMultiProcessOnLinux: true,
+        gl: 'swangle',
+        disableWebSecurity: true,
+      },
 
-      // Publish for WebSocket subscribers
-      publisher.publish(
-        `render:${renderId}:progress`,
-        JSON.stringify({ type: 'progress', ...progress })
-      );
-    },
-  });
+      onProgress: (p) => {
+        const progress = {
+          renderedFrames: p.renderedFrames,
+          totalFrames: composition.durationInFrames,
+          percent: Math.round(
+            (p.renderedFrames / composition.durationInFrames) * 100
+          ),
+          stitchStage: p.stitchStage,
+        };
+
+        // Update Redis hash
+        redis.hset(`render:${renderId}`, {
+          status: 'rendering',
+          progress: JSON.stringify(progress),
+          updatedAt: Date.now().toString(),
+        });
+
+        // Publish for WebSocket subscribers
+        publisher.publish(
+          `render:${renderId}:progress`,
+          JSON.stringify({ type: 'progress', ...progress })
+        );
+      },
+    }),
+  );
 
   // Upload output to Tigris
   const fileBuffer = await fs.readFile(outputPath);
-  await uploadFile(
-    `renders/${renderId}/output.${ext}`,
-    fileBuffer,
-    ext === 'webm' ? 'video/webm' : 'video/mp4'
+  await Sentry.startSpan(
+    { name: 'upload-output', op: 'render.upload', attributes: { renderId, fileSize: fileBuffer.length } },
+    () => uploadFile(
+      `renders/${renderId}/output.${ext}`,
+      fileBuffer,
+      ext === 'webm' ? 'video/webm' : 'video/mp4'
+    ),
   );
 
   // Build metadata

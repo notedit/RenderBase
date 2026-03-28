@@ -25,4 +25,8 @@ export const config = {
 
   // Queue
   queueName: 'render-queue',
+
+  // Sentry
+  sentryDsn: process.env.SENTRY_DSN || '',
+  sentryEnvironment: process.env.SENTRY_ENVIRONMENT || process.env.NODE_ENV || 'development',
 };

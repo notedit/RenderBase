@@ -1,3 +1,6 @@
+import { initSentry, Sentry } from '../shared/sentry.mjs';
+initSentry('renderbase-worker');
+
 import http from 'node:http';
 import os from 'node:os';
 import { Worker as BullWorker } from 'bullmq';
@@ -10,49 +13,54 @@ import { render } from './render.mjs';
 const bullWorker = new BullWorker(
   config.queueName,
   async (job) => {
-    console.log(`[RenderBase] Starting render: ${job.data.renderId}`);
-    const result = await render(job.data);
+    return Sentry.startSpan(
+      { name: 'render-job', op: 'render', attributes: { renderId: job.data.renderId, bundleId: job.data.bundleId } },
+      async () => {
+        console.log(`[RenderBase] Starting render: ${job.data.renderId}`);
+        const result = await render(job.data);
 
-    const redis = getRedis();
-    const publisher = getPublisher();
+        const redis = getRedis();
+        const publisher = getPublisher();
 
-    // Update final status
-    await redis.hset(`render:${job.data.renderId}`, {
-      status: 'completed',
-      result: JSON.stringify(result),
-      updatedAt: Date.now().toString(),
-    });
+        // Update final status
+        await redis.hset(`render:${job.data.renderId}`, {
+          status: 'completed',
+          result: JSON.stringify(result),
+          updatedAt: Date.now().toString(),
+        });
 
-    // Notify WebSocket subscribers
-    publisher.publish(
-      `render:${job.data.renderId}:progress`,
-      JSON.stringify({
-        type: 'completed',
-        url: `/v1/download/${job.data.renderId}`,
-        durationMs: result.durationMs,
-      })
-    );
-
-    // Webhook callback
-    if (job.data.callbackUrl) {
-      try {
-        await fetch(job.data.callbackUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            status: 'completed',
-            renderId: job.data.renderId,
+        // Notify WebSocket subscribers
+        publisher.publish(
+          `render:${job.data.renderId}:progress`,
+          JSON.stringify({
+            type: 'completed',
             url: `/v1/download/${job.data.renderId}`,
             durationMs: result.durationMs,
-          }),
-        });
-      } catch (err) {
-        console.error(`[RenderBase] Webhook failed:`, err.message);
-      }
-    }
+          })
+        );
 
-    console.log(`[RenderBase] Render complete: ${job.data.renderId} (${result.durationMs}ms)`);
-    return result;
+        // Webhook callback
+        if (job.data.callbackUrl) {
+          try {
+            await fetch(job.data.callbackUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                status: 'completed',
+                renderId: job.data.renderId,
+                url: `/v1/download/${job.data.renderId}`,
+                durationMs: result.durationMs,
+              }),
+            });
+          } catch (err) {
+            console.error(`[RenderBase] Webhook failed:`, err.message);
+          }
+        }
+
+        console.log(`[RenderBase] Render complete: ${job.data.renderId} (${result.durationMs}ms)`);
+        return result;
+      }
+    );
   },
   {
     connection: createRedis(),
@@ -64,6 +72,9 @@ const bullWorker = new BullWorker(
 
 bullWorker.on('failed', async (job, err) => {
   console.error(`[RenderBase] Job ${job?.id} failed:`, err.message);
+  Sentry.captureException(err, {
+    extra: { jobId: job?.id, renderId: job?.data?.renderId },
+  });
 
   if (job) {
     const redis = getRedis();
@@ -126,6 +137,7 @@ async function shutdown() {
   console.log('[RenderBase] Worker shutting down...');
   await bullWorker.close();
   await closeBrowser();
+  await Sentry.flush(2000);
   server.close();
   process.exit(0);
 }
