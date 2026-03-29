@@ -1,0 +1,50 @@
+# ============================================
+# Stage 1: Install dependencies
+# ============================================
+FROM node:22-bookworm-slim AS deps
+WORKDIR /app
+COPY package.json pnpm-lock.yaml* package-lock.json* ./
+RUN corepack enable 2>/dev/null; \
+    if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; \
+    else npm ci; fi
+
+# ============================================
+# Stage 2: Build TypeScript
+# ============================================
+FROM node:22-bookworm-slim AS build
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY src/ ./src/
+COPY package.json tsconfig.json ./
+RUN npx tsc
+
+# ============================================
+# Stage 3: Production
+# ============================================
+FROM node:22-bookworm-slim
+
+# Chrome runtime dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libnss3 libdbus-1-3 libatk1.0-0 libgbm-dev \
+    libasound2 libxrandr2 libxkbcommon-dev \
+    libxfixes3 libxcomposite1 libxdamage1 \
+    libatk-bridge2.0-0 libcups2 \
+    fontconfig fonts-noto-core \
+    && rm -rf /var/lib/apt/lists/*
+
+# Bake custom fonts into the image
+COPY fonts/ /usr/share/fonts/custom/
+RUN fc-cache -fv
+
+# Application code
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY package.json ./
+
+# Pre-download Chrome Headless Shell
+RUN npx remotion browser ensure
+
+ENV NODE_ENV=production
+EXPOSE 8080
+CMD ["node", "dist/src/worker/index.js"]
