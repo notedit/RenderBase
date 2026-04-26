@@ -8,7 +8,7 @@ import {
 import { Sentry } from '../shared/sentry.js';
 import { ensureBrowser } from './browser.js';
 import { getBundlePath } from './cache.js';
-import { uploadFile } from '../shared/s3.js';
+import { getStorage } from '../shared/storage.js';
 import { getPublisher, getRedis } from '../shared/redis.js';
 import { config } from '../shared/config.js';
 
@@ -142,9 +142,10 @@ export async function render(task: RenderTask): Promise<RenderMetadata> {
   );
 
   const fileBuffer = await fs.readFile(outputPath);
+  const storage = getStorage();
   await Sentry.startSpan(
     { name: 'upload-output', op: 'render.upload', attributes: { renderId, fileSize: fileBuffer.length } },
-    () => uploadFile(
+    () => storage.uploadFile(
       `renders/${renderId}/output.${ext}`,
       fileBuffer,
       ext === 'webm' ? 'video/webm' : 'video/mp4'
@@ -166,7 +167,7 @@ export async function render(task: RenderTask): Promise<RenderMetadata> {
     completedAt: new Date().toISOString(),
   };
 
-  await uploadFile(
+  await storage.uploadFile(
     `renders/${renderId}/metadata.json`,
     JSON.stringify(metadata),
     'application/json'

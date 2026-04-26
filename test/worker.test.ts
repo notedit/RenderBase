@@ -43,28 +43,24 @@ mock.module('bullmq', {
 });
 
 const uploadedFiles: string[] = [];
-mock.module('@aws-sdk/client-s3', {
+const fakeStorage = {
+  uploadFile: mock.fn(async (key: string) => {
+    uploadedFiles.push(key);
+  }),
+  downloadFile: mock.fn(async () => {}),
+  downloadDirectory: mock.fn(async (_prefix: string, destDir: string) => {
+    await fs.mkdir(destDir, { recursive: true });
+    await fs.writeFile(path.join(destDir, 'index.html'), '<html></html>');
+  }),
+  listObjects: mock.fn(async () => []),
+  exists: mock.fn(async () => true),
+  getPresignedUrl: mock.fn(async () => 'https://mock-url.example.com'),
+  openReadStream: mock.fn(async () => ({ stream: null as any, size: 0 })),
+};
+mock.module('../src/shared/storage.js', {
   namedExports: {
-    S3Client: class MockS3Client {
-      send(cmd: any) {
-        if (cmd._key) {
-          uploadedFiles.push(cmd._key);
-        }
-        return Promise.resolve({
-          Contents: [],
-          Body: { transformToByteArray: async () => Buffer.from('<html></html>') },
-        });
-      }
-    },
-    PutObjectCommand: class { _key: string; constructor(p: any) { this._key = p.Key; } },
-    GetObjectCommand: class {},
-    ListObjectsV2Command: class {},
-  },
-});
-
-mock.module('@aws-sdk/s3-request-presigner', {
-  namedExports: {
-    getSignedUrl: mock.fn(async () => 'https://mock-url.example.com'),
+    getStorage: () => fakeStorage,
+    getMimeType: () => 'application/octet-stream',
   },
 });
 

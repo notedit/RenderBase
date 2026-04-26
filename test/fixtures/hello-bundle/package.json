@@ -1,0 +1,16 @@
+{
+  "name": "rb-fixture-hello",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Minimal Remotion bundle for RenderBase end-to-end smoke tests",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@remotion/bundler": "^4.0.451",
+    "react": "^19.2.5",
+    "react-dom": "^19.2.5",
+    "remotion": "^4.0.451"
+  }
+}

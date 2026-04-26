@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
+import { Readable } from 'node:stream';
 import { getRedis } from '../../shared/redis.js';
-import { getPresignedUrl } from '../../shared/s3.js';
+import { getStorage } from '../../shared/storage.js';
 
 const app = new Hono();
 
@@ -22,9 +23,17 @@ app.get('/:renderId', async (c) => {
   const ext = codec === 'vp8' || codec === 'vp9' ? 'webm' : 'mp4';
 
   const key = `renders/${renderId}/output.${ext}`;
-  const url = await getPresignedUrl(key, 3600);
+  const storage = getStorage();
 
-  return c.redirect(url, 302);
+  const url = await storage.getPresignedUrl(key, 3600);
+  if (url) {
+    return c.redirect(url, 302);
+  }
+
+  const { stream, size, contentType } = await storage.openReadStream(key);
+  c.header('Content-Type', contentType ?? (ext === 'webm' ? 'video/webm' : 'video/mp4'));
+  c.header('Content-Length', String(size));
+  return c.body(Readable.toWeb(stream) as ReadableStream);
 });
 
 export default app;

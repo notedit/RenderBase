@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import { extract } from 'tar';
-import { uploadFile, listObjects } from '../../shared/s3.js';
+import { getStorage, getMimeType } from '../../shared/storage.js';
 
 interface BundleInfo {
   id: string;
@@ -44,13 +44,14 @@ app.post('/', async (c) => {
   await fs.mkdir(extractDir, { recursive: true });
   await extract({ file: tarPath, cwd: extractDir });
 
+  const storage = getStorage();
   const files = await walkDir(extractDir);
   await Promise.all(files.map(async (filePath) => {
     const relativePath = path.relative(extractDir, filePath);
     const key = `bundles/${bundleId}/${relativePath}`;
     const content = await fs.readFile(filePath);
     const mime = getMimeType(filePath);
-    await uploadFile(key, content, mime);
+    await storage.uploadFile(key, content, mime);
   }));
 
   await fs.rm(tmpDir, { recursive: true, force: true });
@@ -63,11 +64,11 @@ app.post('/', async (c) => {
 });
 
 app.get('/', async (c) => {
-  const objects = await listObjects('bundles/');
+  const objects = await getStorage().listObjects('bundles/');
 
   const bundleMap = new Map<string, BundleInfo>();
   for (const obj of objects) {
-    const parts = obj.Key!.split('/');
+    const parts = obj.key.split('/');
     if (parts.length < 3) continue;
     const id = parts[1];
     if (!bundleMap.has(id)) {
@@ -75,14 +76,14 @@ app.get('/', async (c) => {
         id,
         files: 0,
         totalSize: 0,
-        lastModified: obj.LastModified,
+        lastModified: obj.lastModified,
       });
     }
     const bundle = bundleMap.get(id)!;
     bundle.files++;
-    bundle.totalSize += obj.Size || 0;
-    if (obj.LastModified && obj.LastModified > (bundle.lastModified || new Date(0))) {
-      bundle.lastModified = obj.LastModified;
+    bundle.totalSize += obj.size;
+    if (obj.lastModified && obj.lastModified > (bundle.lastModified || new Date(0))) {
+      bundle.lastModified = obj.lastModified;
     }
   }
 
@@ -103,31 +104,6 @@ async function walkDir(dir: string): Promise<string[]> {
     }
   }
   return files;
-}
-
-function getMimeType(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  const types: Record<string, string> = {
-    '.html': 'text/html',
-    '.js': 'application/javascript',
-    '.mjs': 'application/javascript',
-    '.css': 'text/css',
-    '.json': 'application/json',
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.gif': 'image/gif',
-    '.svg': 'image/svg+xml',
-    '.woff': 'font/woff',
-    '.woff2': 'font/woff2',
-    '.ttf': 'font/ttf',
-    '.otf': 'font/otf',
-    '.mp3': 'audio/mpeg',
-    '.mp4': 'video/mp4',
-    '.webm': 'video/webm',
-    '.wav': 'audio/wav',
-  };
-  return types[ext] || 'application/octet-stream';
 }
 
 export default app;

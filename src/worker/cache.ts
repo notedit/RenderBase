@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { downloadDirectory } from '../shared/s3.js';
+import { getStorage } from '../shared/storage.js';
 import { config } from '../shared/config.js';
 
 export async function getBundlePath(bundleId: string): Promise<string> {
@@ -12,7 +12,7 @@ export async function getBundlePath(bundleId: string): Promise<string> {
   } catch {
     console.log(`[RenderBase] Downloading bundle: ${bundleId}`);
     await fs.mkdir(localPath, { recursive: true });
-    await downloadDirectory(`bundles/${bundleId}/`, localPath);
+    await getStorage().downloadDirectory(`bundles/${bundleId}/`, localPath);
     console.log(`[RenderBase] Bundle cached: ${bundleId}`);
     return localPath;
   }

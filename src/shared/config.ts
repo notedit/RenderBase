@@ -8,8 +8,12 @@ export interface S3Config {
   bucket: string;
 }
 
+export type StorageBackend = 'local' | 's3';
+
 export interface Config {
   redisUrl: string;
+  storageBackend: StorageBackend;
+  localStoragePath: string;
   s3: S3Config;
   port: number;
   apiKey: string;
@@ -24,6 +28,9 @@ export interface Config {
 
 export const config: Config = {
   redisUrl: process.env.REDIS_URL || 'redis://localhost:6379',
+
+  storageBackend: process.env.STORAGE_BACKEND === 'local' ? 'local' : 's3',
+  localStoragePath: process.env.LOCAL_STORAGE_PATH || '/tmp/renderbase-storage',
 
   s3: {
     region: process.env.AWS_REGION || 'auto',
